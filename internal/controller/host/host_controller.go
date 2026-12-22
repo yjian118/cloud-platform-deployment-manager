@@ -21,6 +21,7 @@ import (
 	starlingxv1 "github.com/wind-river/cloud-platform-deployment-manager/api/v1"
 	utils "github.com/wind-river/cloud-platform-deployment-manager/common"
 	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller/common"
+	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller/hostconfig"
 	cloudManager "github.com/wind-river/cloud-platform-deployment-manager/internal/controller/manager"
 	"github.com/wind-river/cloud-platform-deployment-manager/logger"
 	v1info "github.com/wind-river/cloud-platform-deployment-manager/platform"
@@ -84,6 +85,9 @@ type HostReconciler struct {
 	common.ReconcilerErrorHandler
 	common.ReconcilerEventLogger
 	hosts []hosts.Host
+	// HostConfigs is the channel and store shared with the HostConfig
+	// controller.  When nil, nothing is reported.
+	HostConfigs *hostconfig.Hub
 }
 
 // hostMatchesCriteria evaluates whether a host matches the criteria specified
@@ -1690,7 +1694,7 @@ func (r *HostReconciler) StopAfterInSync() bool {
 
 // ReconcileExistingHost is responsible for dealing with the provisioning of an
 // existing host.
-func (r *HostReconciler) ReconcileExistingHost(client *gophercloud.ServiceClient, instance *starlingxv1.Host, profile *starlingxv1.HostProfileSpec, host *hosts.Host, reqNs string) error {
+func (r *HostReconciler) ReconcileExistingHost(client *gophercloud.ServiceClient, instance *starlingxv1.Host, profile *starlingxv1.HostProfileSpec, host *hosts.Host, reqNs string) (retErr error) {
 	logHost.Info("Starting to configure on existing host", "host", host.ID)
 
 	var defaults *starlingxv1.HostProfileSpec
@@ -1868,6 +1872,22 @@ func (r *HostReconciler) ReconcileExistingHost(client *gophercloud.ServiceClient
 	// delta when the desired 4K page count is not MiB aligned.
 	NormalizePlatformMemoryForComparison(profile)
 
+	// Whatever happens in the rest of this pass (progress, an error, a wait
+	// for a monitor or an early return), report the outcome and the applied
+	// state to the HostConfig controller.  This only updates the shared store
+	// and signals; the HostConfig resource is written by that controller.
+	hostConfigCurrent := current
+	r.startHostConfigPass(instance)
+	defer func() {
+		if rec := recover(); rec != nil {
+			// Never report a panicking pass as accepted.
+			r.publishHostConfigState(instance, profile, hostConfigCurrent, &hostInfo,
+				perrors.Errorf("reconcile panicked: %v", rec))
+			panic(rec)
+		}
+		r.publishHostConfigState(instance, profile, hostConfigCurrent, &hostInfo, retErr)
+	}()
+
 	// N3000 interface name change apply
 	if host.IsUnlockedEnabled() {
 		logHost.Info("syncing interface name", "host", host.ID)
@@ -1977,6 +1997,9 @@ func (r *HostReconciler) ReconcileExistingHost(client *gophercloud.ServiceClient
 	}
 
 	logHost.Info("reconciling host by state", "host", host.ID)
+	// Updates may be sent to the system from here on, so the inventory
+	// snapshot has to be re-read before deciding what is applied.
+	hostConfigCurrent = nil
 	err = r.ReconcileHostByState(client, instance, current, profile, &hostInfo, system_info)
 	if err != nil {
 		return err
@@ -2541,6 +2564,9 @@ func (r *HostReconciler) Reconcile(ctx context.Context, request ctrl.Request) (r
 		if errors.IsNotFound(err) {
 			// Object not found, return.  Created objects are automatically
 			// garbage collected. For additional cleanup logic use finalizers.
+			// The HostConfig is one of them, through its owner reference;
+			// only the state held for it has to be cleared.
+			r.removeHostConfigState(request.NamespacedName)
 			return reconcile.Result{}, nil
 		}
 		logHost.Error(err, "unable to read object: %v", request)

@@ -113,6 +113,9 @@ var _ = BeforeSuite(func() {
 	err = SetupSystemWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
+	err = SetupHostConfigWebhookWithManager(mgr)
+	Expect(err).NotTo(HaveOccurred())
+
 	//+kubebuilder:scaffold:webhook
 
 	go func() {

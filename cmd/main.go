@@ -29,6 +29,7 @@ import (
 	config2 "github.com/wind-river/cloud-platform-deployment-manager/common"
 	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller"
 	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller/host"
+	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller/hostconfig"
 	"github.com/wind-river/cloud-platform-deployment-manager/internal/controller/system"
 	webhookv1 "github.com/wind-river/cloud-platform-deployment-manager/internal/webhook/v1"
 	//+kubebuilder:scaffold:imports
@@ -164,11 +165,24 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "HostProfile")
 		os.Exit(1)
 	}
+	// The Host controller reports the applied configuration of each host to
+	// the HostConfig controller through this hub (shared state store plus a
+	// signal channel).  Only the HostConfig controller writes HostConfig.
+	hostConfigHub := hostconfig.NewHub(hostconfig.DefaultEventBuffer)
 	if err = (&host.HostReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:      mgr.GetClient(),
+		Scheme:      mgr.GetScheme(),
+		HostConfigs: hostConfigHub,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Host")
+		os.Exit(1)
+	}
+	if err = (&hostconfig.HostConfigReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Hub:    hostConfigHub,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "HostConfig")
 		os.Exit(1)
 	}
 	if err = (&controller.PlatformNetworkReconciler{
@@ -236,6 +250,10 @@ func main() {
 	}
 	if err = webhookv1.SetupSystemWebhookWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "System")
+		os.Exit(1)
+	}
+	if err = webhookv1.SetupHostConfigWebhookWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create webhook", "webhook", "HostConfig")
 		os.Exit(1)
 	}
 	//+kubebuilder:scaffold:builder
