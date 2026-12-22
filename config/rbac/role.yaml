@@ -31,3 +31,22 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - starlingx.windriver.com
+  resources:
+  - hostconfigs
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - starlingx.windriver.com
+  resources:
+  - hostconfigs/status
+  verbs:
+  - get
+  - patch
+  - update
