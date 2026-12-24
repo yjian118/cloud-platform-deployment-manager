@@ -92,7 +92,15 @@ documentation on each attribute along with validation rules that conform to the
 OpenAPI v3 schema validation specification.  The full schema definition is
 stored in this repo and can be found in the ```config/crds``` directory.  The
 CRD instances are automatically generated based on annotations added directly
-to the source code found under ```api/v1```.
+to the source code found under ```api/v1``` and ```api/hostconfig/v1```.
+
+The ```api/hostconfig``` directory is a separate Go module
+(```github.com/wind-river/cloud-platform-deployment-manager/api/hostconfig```) that
+holds the `HostConfig` resource and the HostProfile-derived types that it is
+built from.  Other operators can import it without depending on the Deployment
+Manager packages.  The ```api/v1``` package re-exports those types as type
+aliases, so Deployment Manager code uses them unchanged.  See `DEVELOPER.md`
+for details.
 
 A full system deployment configuration is composed of several Kubernetes Custom
 Resource (CR) instances.  Each CR conforms to a CRD instance defined under the
